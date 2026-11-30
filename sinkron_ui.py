@@ -12,13 +12,19 @@ Satu jendela dua tab untuk menjalankan agen tanpa baris perintah:
 
 Yang disimpan (settings.json di folder ini): path database, tujuan
 terakhir, URL + token per tujuan, dan isian tab Dapodik (host, port,
-token Dapodik, NPSN, semester, KKM). KATA SANDI DATABASE ARKAS
-TIDAK PERNAH DISIMPAN — selalu diketik ulang.
+token Dapodik, NPSN, semester, KKM). Token selalu disimpan
+TERENKRIPSI dengan DPAPI Windows (terikat akun Windows di komputer
+ini — berkas yang disalin ke komputer lain tidak bisa dibuka).
+KATA SANDI DATABASE ARKAS hanya disimpan bila kotak "Simpan kata
+sandi" dicentang, dan juga terenkripsi DPAPI; bila tidak dicentang
+ia tidak pernah menyentuh berkas dan selalu diketik ulang.
 
 Jalankan dengan Python 3.11 di Windows:
     py -3.11 sinkron_ui.py
 """
 
+import base64
+import ctypes
 import json
 import os
 import re
@@ -62,6 +68,10 @@ def _pengaturan_awal():
             for nama, url in URL_AWAL.items()
         },
         "dapodik": dict(DAPODIK_AWAL),
+        # sandi: kata sandi ARKAS hasil dekripsi (hanya di memori,
+        # tidak pernah ditulis apa adanya ke berkas).
+        "sandi": "",
+        "simpan_sandi": False,
     }
 
 
@@ -86,26 +96,118 @@ def muat_pengaturan():
             if isinstance(bagian, dict):
                 hasil["tujuan_cfg"][nama] = {
                     "url": str(bagian.get("url") or URL_AWAL[nama]),
-                    "token": str(bagian.get("token") or ""),
+                    # Token lama tersimpan apa adanya; yang baru
+                    # terenkripsi DPAPI — buka_teks menangani keduanya.
+                    "token": buka_teks(str(bagian.get("token") or "")),
                 }
     dapodik = tersimpan.get("dapodik")
     if isinstance(dapodik, dict):
         for kunci, bawaan in DAPODIK_AWAL.items():
             hasil["dapodik"][kunci] = str(dapodik.get(kunci) or bawaan)
+        hasil["dapodik"]["token"] = buka_teks(hasil["dapodik"]["token"])
+    hasil["simpan_sandi"] = bool(tersimpan.get("simpan_sandi"))
+    sandi_terenkripsi = str(tersimpan.get("sandi_terenkripsi") or "")
+    if sandi_terenkripsi:
+        hasil["sandi"] = buka_teks(sandi_terenkripsi)
     return hasil
 
 
 def simpan_pengaturan(pengaturan):
-    """Tulis settings.json (tanpa kata sandi ARKAS — memang tidak
-    ada kunci kata sandi di struktur pengaturan)."""
+    """Tulis settings.json. Token ditulis TERENKRIPSI DPAPI (bila
+    DPAPI tidak tersedia — bukan Windows — token ditulis apa adanya
+    seperti perilaku lama). Kata sandi ARKAS hanya ditulis bila
+    simpan_sandi aktif, dan hanya dalam bentuk terenkripsi; tanpa
+    DPAPI kata sandi tidak disimpan sama sekali."""
+    tujuan_cfg = {}
+    for nama, bagian in (pengaturan.get("tujuan_cfg") or {}).items():
+        bagian = bagian or {}
+        token = str(bagian.get("token") or "")
+        tujuan_cfg[nama] = {
+            "url": str(bagian.get("url") or ""),
+            "token": lindungi_teks(token) or token,
+        }
+    dapodik = dict(pengaturan.get("dapodik") or {})
+    if dapodik.get("token"):
+        token_d = str(dapodik["token"])
+        dapodik["token"] = lindungi_teks(token_d) or token_d
+    sandi_terenkripsi = ""
+    if pengaturan.get("simpan_sandi"):
+        sandi_terenkripsi = lindungi_teks(
+            str(pengaturan.get("sandi") or "")) or ""
     data = {
         "db_path": pengaturan.get("db_path", ""),
         "tujuan": pengaturan.get("tujuan", "hosting"),
-        "tujuan_cfg": pengaturan.get("tujuan_cfg", {}),
-        "dapodik": pengaturan.get("dapodik", dict(DAPODIK_AWAL)),
+        "tujuan_cfg": tujuan_cfg,
+        "dapodik": dapodik,
+        "simpan_sandi": bool(pengaturan.get("simpan_sandi")),
+        "sandi_terenkripsi": sandi_terenkripsi,
     }
     with open(_path_pengaturan(), "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, ensure_ascii=False)
+
+
+# ── Enkripsi DPAPI (Windows) ──────────────────────────────────
+#
+# DPAPI (Data Protection API) mengenkripsi dengan kunci yang
+# diturunkan Windows dari akun pengguna yang sedang masuk: tidak
+# ada berkas kunci yang perlu disimpan, dan data terenkripsi hanya
+# bisa dibuka oleh akun yang sama di komputer yang sama. Cocok
+# untuk menyimpan token & kata sandi aplikasi desktop seperti ini.
+
+_AWALAN_TERENKRIPSI = "dpapi1:"
+
+
+def _dpapi(data, lindungi):
+    """Satu panggilan CryptProtectData / CryptUnprotectData."""
+    from ctypes import wintypes
+
+    class _Blob(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD),
+                    ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+    buf = ctypes.create_string_buffer(data, len(data))
+    blob_masuk = _Blob(len(data),
+                       ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+    blob_keluar = _Blob()
+    fungsi = (ctypes.windll.crypt32.CryptProtectData if lindungi
+              else ctypes.windll.crypt32.CryptUnprotectData)
+    # 0x1 = CRYPTPROTECT_UI_FORBIDDEN: jangan tampilkan dialog apa pun.
+    if not fungsi(ctypes.byref(blob_masuk), None, None, None, None,
+                  0x1, ctypes.byref(blob_keluar)):
+        raise OSError("Panggilan DPAPI gagal.")
+    try:
+        return ctypes.string_at(blob_keluar.pbData, blob_keluar.cbData)
+    finally:
+        ctypes.windll.kernel32.LocalFree(blob_keluar.pbData)
+
+
+def lindungi_teks(teks):
+    """Enkripsi teks → 'dpapi1:<base64>'. None bila teks kosong,
+    bukan Windows, atau DPAPI gagal (pemanggil memutuskan cadangan:
+    token ditulis apa adanya, kata sandi tidak disimpan)."""
+    if not teks or os.name != "nt":
+        return None
+    try:
+        hasil = _dpapi(str(teks).encode("utf-8"), True)
+    except (OSError, AttributeError):
+        return None
+    return _AWALAN_TERENKRIPSI + base64.b64encode(hasil).decode("ascii")
+
+
+def buka_teks(teks):
+    """Kebalikan lindungi_teks. Teks tanpa awalan 'dpapi1:' dianggap
+    nilai lama yang tersimpan apa adanya dan dikembalikan utuh;
+    kegagalan dekripsi (berkas dari komputer/akun lain) → ''."""
+    teks = str(teks or "")
+    if not teks.startswith(_AWALAN_TERENKRIPSI):
+        return teks
+    if os.name != "nt":
+        return ""
+    try:
+        mentah = base64.b64decode(teks[len(_AWALAN_TERENKRIPSI):])
+        return _dpapi(mentah, False).decode("utf-8")
+    except (OSError, AttributeError, ValueError):
+        return ""
 
 
 # ── Perintah & proses ─────────────────────────────────────────
@@ -238,6 +340,8 @@ class AplikasiSinkron(ctk.CTk):
         # Isi awal dari pengaturan tersimpan / bawaan.
         db = self.pengaturan.get("db_path") or _db_bawaan()
         self.db_var.set(db)
+        self.sandi_var.set(self.pengaturan.get("sandi", ""))
+        self.simpan_sandi_var.set(bool(self.pengaturan.get("simpan_sandi")))
         d = self.pengaturan.get("dapodik", {})
         self.d_host_var.set(d.get("host", "127.0.0.1"))
         self.d_port_var.set(d.get("port", "5774"))
@@ -265,8 +369,10 @@ class AplikasiSinkron(ctk.CTk):
         self.sandi_var = ctk.StringVar()
         ctk.CTkEntry(tab, textvariable=self.sandi_var,
                      show="•").grid(row=1, column=1, sticky="ew", **pad)
-        ctk.CTkLabel(tab, text="(tidak disimpan)").grid(
-            row=1, column=2, sticky="w", **pad)
+        self.simpan_sandi_var = ctk.BooleanVar(value=False)
+        ctk.CTkCheckBox(
+            tab, text="Simpan (terenkripsi)", variable=self.simpan_sandi_var,
+        ).grid(row=1, column=2, sticky="w", **pad)
 
         ctk.CTkLabel(tab, text="Tujuan").grid(
             row=2, column=0, sticky="w", **pad)
@@ -438,6 +544,11 @@ class AplikasiSinkron(ctk.CTk):
         }
         self.pengaturan["db_path"] = self.db_var.get().strip()
         self.pengaturan["tujuan"] = nama
+        # Kata sandi hanya disimpan (terenkripsi) bila kotaknya
+        # dicentang; selain itu dibersihkan dari pengaturan.
+        self.pengaturan["simpan_sandi"] = bool(self.simpan_sandi_var.get())
+        self.pengaturan["sandi"] = (
+            self.sandi_var.get() if self.simpan_sandi_var.get() else "")
         self.pengaturan["dapodik"] = {
             "host": self.d_host_var.get().strip() or "127.0.0.1",
             "port": self.d_port_var.get().strip() or "5774",

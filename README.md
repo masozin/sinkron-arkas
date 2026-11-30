@@ -20,7 +20,7 @@ baris perintah (CLI). Keduanya memakai mesin yang sama.
 | `sinkron_ui.py` | Jendela UI (CustomTkinter) dua tab — ARKAS dan Dapodik — untuk menjalankan kedua mesin tanpa baris perintah. |
 | `.env.contoh` | Contoh berkas `.env` untuk konfigurasi agen Dapodik saat dijalankan lewat CLI (salin menjadi `.env`). |
 | `requirements.txt` | Daftar paket Python yang dibutuhkan. |
-| `settings.json` | Dibuat otomatis oleh UI saat pertama dijalankan: path database + URL & token per tujuan + isian tab Dapodik. **Berisi token — jangan dibagikan, jangan di-commit** (sudah masuk `.gitignore`). |
+| `settings.json` | Dibuat otomatis oleh UI saat pertama dijalankan: path database + URL & token per tujuan + isian tab Dapodik. Token tersimpan **terenkripsi DPAPI Windows** (hanya bisa dibuka akun Windows yang sama di komputer yang sama). **Tetap jangan dibagikan, jangan di-commit** (sudah masuk `.gitignore`). |
 
 ## Syarat
 
@@ -42,8 +42,10 @@ py -3.11 sinkron_ui.py
 1. **Database ARKAS** — otomatis terisi lokasi kerja ARKAS
    (`%APPDATA%\Arkas\arkas.db`) bila ada; tombol **Pilih…** untuk
    memilih berkas lain.
-2. **Kata sandi database** — diketik setiap kali; tidak pernah
-   disimpan di berkas mana pun.
+2. **Kata sandi database** — bawaan: diketik setiap kali dan tidak
+   disimpan. Bila kotak **Simpan (terenkripsi)** dicentang, kata
+   sandi disimpan terenkripsi DPAPI (terikat akun Windows di
+   komputer ini) dan terisi otomatis pada kunjungan berikutnya.
 3. **Tujuan** — *Hosting* (`https://myschool.ozinsq.my.id`) atau
    *Lokal* (`http://127.0.0.1:8000`). URL dan token tersimpan
    terpisah untuk tiap tujuan, jadi beralih tujuan tidak perlu
