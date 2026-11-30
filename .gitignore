@@ -5,3 +5,7 @@ settings.json
 __pycache__/
 *.db
 *.log
+# Hasil bangun PyInstaller / Inno Setup — dibuat ulang dari sumber.
+dist/
+build/
+Output/

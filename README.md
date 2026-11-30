@@ -18,6 +18,7 @@ baris perintah (CLI). Keduanya memakai mesin yang sama.
 | `sinkron.py` | Mesin sinkron ARKAS (agen v4.2): membaca database ARKAS secara read-only dan mengirimkannya ke API myschool, per batch, dengan cek delta (tabel yang tidak berubah dilewati). |
 | `sinkron_dapodik.py` | Mesin sinkron Dapodik (hanya pustaka standar Python): perintah `tes`, `tarik`, `sinkron`, `kirim-nilai`, `cek-nilai` lewat WebService Dapodik (port 5774). |
 | `sinkron_ui.py` | Jendela UI (CustomTkinter) dua tab — ARKAS dan Dapodik — untuk menjalankan kedua mesin tanpa baris perintah. |
+| `agen_main.py` + `sinkron_myschool.spec` + `installer.iss` + `bangun_installer.bat` | Bahan pembuat installer Windows: PyInstaller membungkus aplikasi menjadi `SinkronMySchool.exe` + `sinkron-agen.exe`, Inno Setup membungkusnya menjadi `SinkronMySchool-Setup.exe`. |
 | `.env.contoh` | Contoh berkas `.env` untuk konfigurasi agen Dapodik saat dijalankan lewat CLI (salin menjadi `.env`). |
 | `requirements.txt` | Daftar paket Python yang dibutuhkan. |
 | `settings.json` | Dibuat otomatis oleh UI saat pertama dijalankan: path database + URL & token per tujuan + isian tab Dapodik. Token tersimpan **terenkripsi DPAPI Windows** (hanya bisa dibuka akun Windows yang sama di komputer yang sama). **Tetap jangan dibagikan, jangan di-commit** (sudah masuk `.gitignore`). |
@@ -103,6 +104,33 @@ py -3.11 sinkron_dapodik.py kirim-nilai
 py -3.11 sinkron_dapodik.py kirim-nilai --rombel "Kelas 1a"
 py -3.11 sinkron_dapodik.py cek-nilai
 ```
+
+## Membangun installer (Windows)
+
+Untuk menyebar aplikasi ke komputer yang tidak memasang Python:
+
+1. Pasang **Inno Setup 6** (gratis) dari https://jrsoftware.org/isdl.php
+2. Jalankan **`bangun_installer.bat`** — ia memasang PyInstaller,
+   membungkus aplikasi, lalu membuat installer.
+3. Hasilnya **`Output\SinkronMySchool-Setup.exe`**: berkas inilah
+   yang dibagikan. Pemasangannya per-pengguna (tanpa hak admin) ke
+   `%LOCALAPPDATA%\Programs\SinkronMySchool`, dengan ikon di Start
+   Menu (+ desktop bila dipilih), dan bisa dicopot dari Pengaturan
+   Windows → Aplikasi.
+
+Catatan bentuk terpasang:
+
+- Pengaturan tersimpan di `%APPDATA%\SinkronMySchool\settings.json`
+  (bukan lagi di folder program) — jadi saat pertama memakai versi
+  installer, isian & token perlu diisi sekali lagi; pencopotan
+  aplikasi tidak menghapus pengaturan ini.
+- Folder `data/` hasil Tarik Data berada di folder program.
+- Saat pertama dijalankan di komputer baru, Windows SmartScreen
+  mungkin menampilkan peringatan karena berkas tidak bertanda
+  tangan digital — klik *Info selengkapnya → Tetap jalankan*.
+- Tanpa Inno Setup pun langkah PyInstaller menghasilkan program
+  portabel di `dist\SinkronMySchool\` (seluruh folder disalin,
+  `SinkronMySchool.exe` langsung jalan).
 
 ## Alur perbaikan (repo)
 

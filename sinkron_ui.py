@@ -21,6 +21,10 @@ ia tidak pernah menyentuh berkas dan selalu diketik ulang.
 
 Jalankan dengan Python 3.11 di Windows:
     py -3.11 sinkron_ui.py
+
+Dalam bentuk terpasang (installer), pengaturan tersimpan di
+%APPDATA%\\SinkronMySchool\\settings.json, dan agen dijalankan
+lewat exe pendamping sinkron-agen.exe — bukan berkas .py.
 """
 
 import base64
@@ -53,10 +57,33 @@ DAPODIK_AWAL = {
 
 # ── Pengaturan ────────────────────────────────────────────────
 
+def _terpasang():
+    """True bila berjalan sebagai exe bundelan PyInstaller."""
+    return bool(getattr(sys, "frozen", False))
+
+
 def _path_pengaturan():
-    """Lokasi settings.json: selalu di folder berkas ini."""
+    """Lokasi settings.json. Mode skrip: di folder berkas ini.
+    Mode terpasang (exe): %APPDATA%\\SinkronMySchool — folder
+    program tidak selalu boleh ditulis, dan pengaturan harus
+    selamat dari pencopotan/pemasangan ulang aplikasi."""
+    if _terpasang():
+        appdata = os.environ.get("APPDATA")
+        if appdata:
+            folder = os.path.join(appdata, "SinkronMySchool")
+            os.makedirs(folder, exist_ok=True)
+            return os.path.join(folder, NAMA_FILE_PENGATURAN)
     return os.path.join(os.path.dirname(os.path.abspath(__file__)),
                         NAMA_FILE_PENGATURAN)
+
+
+def _path_agen():
+    """Exe pendamping agen pada mode terpasang; None pada mode
+    skrip (agen dijalankan sebagai berkas .py)."""
+    if _terpasang():
+        return os.path.join(os.path.dirname(sys.executable),
+                            "sinkron-agen.exe")
+    return None
 
 
 def _pengaturan_awal():
@@ -231,8 +258,13 @@ def bangun_perintah(cfg):
     (argv bisa terlihat di daftar proses).
     """
     folder = os.path.dirname(os.path.abspath(__file__))
-    argv = [sys.executable, os.path.join(folder, "sinkron.py"),
-            "--db", cfg["db_path"], "--url", cfg["url"]]
+    agen = _path_agen()
+    if agen:
+        argv = [agen, "arkas",
+                "--db", cfg["db_path"], "--url", cfg["url"]]
+    else:
+        argv = [sys.executable, os.path.join(folder, "sinkron.py"),
+                "--db", cfg["db_path"], "--url", cfg["url"]]
     if cfg.get("penuh"):
         argv.append("--penuh")
     env = dict(os.environ)
@@ -251,8 +283,12 @@ def bangun_perintah_dapodik(cfg):
     menimpa berkas .env di agen), token tidak lewat argv.
     """
     folder = os.path.dirname(os.path.abspath(__file__))
-    argv = [sys.executable, os.path.join(folder, "sinkron_dapodik.py"),
-            cfg["perintah"]]
+    agen = _path_agen()
+    if agen:
+        argv = [agen, "dapodik", cfg["perintah"]]
+    else:
+        argv = [sys.executable, os.path.join(folder, "sinkron_dapodik.py"),
+                cfg["perintah"]]
     if cfg.get("kering"):
         argv.append("--kering")
     if cfg.get("rombel"):
