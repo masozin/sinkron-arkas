@@ -1,13 +1,19 @@
-"""Antarmuka (UI) agen sinkron ARKAS -> myschool Kelola BOS.
+"""Antarmuka (UI) aplikasi sinkron MySchool: ARKAS & Dapodik.
 
-Jendela sederhana untuk menjalankan sinkron.py tanpa baris
-perintah: pilih database ARKAS, isi kata sandi + token, pilih
-tujuan (Hosting / Lokal), klik Mulai Sinkron, dan lihat catatan
-keluaran agen mengalir baris demi baris.
+Satu jendela dua tab untuk menjalankan agen tanpa baris perintah:
 
-Yang disimpan (settings.json di folder ini): path database,
-tujuan terakhir, dan URL + token per tujuan.
-KATA SANDI DATABASE TIDAK PERNAH DISIMPAN — selalu diketik ulang.
+- Tab ARKAS menjalankan sinkron.py: pilih database ARKAS, isi kata
+  sandi + token, pilih tujuan (Hosting / Lokal), klik Mulai
+  Sinkron, lihat catatan keluaran agen mengalir baris demi baris.
+- Tab Dapodik menjalankan sinkron_dapodik.py: tes koneksi WebService
+  Dapodik, tarik data, sinkron data pokok ke MySchool, kirim nilai
+  rapor FINAL ke Dapodik, dan cek matev (cek-nilai). Tujuan MySchool
+  (URL + token) memakai pengaturan yang sama dengan tab ARKAS.
+
+Yang disimpan (settings.json di folder ini): path database, tujuan
+terakhir, URL + token per tujuan, dan isian tab Dapodik (host, port,
+token Dapodik, NPSN, semester, KKM). KATA SANDI DATABASE ARKAS
+TIDAK PERNAH DISIMPAN — selalu diketik ulang.
 
 Jalankan dengan Python 3.11 di Windows:
     py -3.11 sinkron_ui.py
@@ -29,6 +35,15 @@ URL_AWAL = {
 
 NAMA_FILE_PENGATURAN = "settings.json"
 
+DAPODIK_AWAL = {
+    "host": "127.0.0.1",
+    "port": "5774",
+    "token": "",
+    "npsn": "",
+    "semester": "",
+    "kkm": "70",
+}
+
 
 # ── Pengaturan ────────────────────────────────────────────────
 
@@ -46,6 +61,7 @@ def _pengaturan_awal():
             nama: {"url": url, "token": ""}
             for nama, url in URL_AWAL.items()
         },
+        "dapodik": dict(DAPODIK_AWAL),
     }
 
 
@@ -72,16 +88,21 @@ def muat_pengaturan():
                     "url": str(bagian.get("url") or URL_AWAL[nama]),
                     "token": str(bagian.get("token") or ""),
                 }
+    dapodik = tersimpan.get("dapodik")
+    if isinstance(dapodik, dict):
+        for kunci, bawaan in DAPODIK_AWAL.items():
+            hasil["dapodik"][kunci] = str(dapodik.get(kunci) or bawaan)
     return hasil
 
 
 def simpan_pengaturan(pengaturan):
-    """Tulis settings.json (tanpa kata sandi — memang tidak ada
-    kunci kata sandi di struktur pengaturan)."""
+    """Tulis settings.json (tanpa kata sandi ARKAS — memang tidak
+    ada kunci kata sandi di struktur pengaturan)."""
     data = {
         "db_path": pengaturan.get("db_path", ""),
         "tujuan": pengaturan.get("tujuan", "hosting"),
         "tujuan_cfg": pengaturan.get("tujuan_cfg", {}),
+        "dapodik": pengaturan.get("dapodik", dict(DAPODIK_AWAL)),
     }
     with open(_path_pengaturan(), "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, ensure_ascii=False)
@@ -119,19 +140,46 @@ def bangun_perintah(cfg):
     return argv, env
 
 
-def jalankan_sinkron(cfg, on_line, on_selesai):
-    """Jalankan sinkron.py di thread terpisah, keluaran dialirkan
-    per baris ke on_line(str); di akhir on_selesai(kode_keluar)
-    dipanggil sekali. Mengembalikan thread-nya."""
+def bangun_perintah_dapodik(cfg):
+    """Susun (argv, env) untuk menjalankan sinkron_dapodik.py.
+
+    cfg: dict dengan kunci perintah, host, port, token_dapodik,
+    npsn, semester, kkm, url, token_myschool, kering, rombel.
+    Semua konfigurasi agen diteruskan LEWAT ENV (variabel lingkungan
+    menimpa berkas .env di agen), token tidak lewat argv.
+    """
+    folder = os.path.dirname(os.path.abspath(__file__))
+    argv = [sys.executable, os.path.join(folder, "sinkron_dapodik.py"),
+            cfg["perintah"]]
+    if cfg.get("kering"):
+        argv.append("--kering")
+    if cfg.get("rombel"):
+        argv += ["--rombel", cfg["rombel"]]
+    env = dict(os.environ)
+    env["DAPODIK_HOST"] = cfg.get("host", "") or "127.0.0.1"
+    env["DAPODIK_PORT"] = cfg.get("port", "") or "5774"
+    env["DAPODIK_TOKEN"] = cfg.get("token_dapodik", "")
+    env["DAPODIK_NPSN"] = cfg.get("npsn", "")
+    env["SEMESTER_DAPODIK"] = cfg.get("semester", "")
+    env["KKM_KOGNITIF"] = cfg.get("kkm", "") or "70"
+    env["MYSCHOOL_URL"] = cfg.get("url", "")
+    env["MYSCHOOL_TOKEN"] = cfg.get("token_myschool", "")
+    env["PYTHONUNBUFFERED"] = "1"
+    return argv, env
+
+
+def _jalankan_proses(argv, env, on_line, on_selesai):
+    """Jalankan satu proses agen di thread terpisah, keluaran
+    dialirkan per baris ke on_line(str); di akhir on_selesai(
+    kode_keluar) dipanggil sekali. Mengembalikan thread-nya."""
     def _kerja():
-        argv, env = bangun_perintah(cfg)
         try:
             proc = subprocess.Popen(
                 argv, env=env, stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT, text=True, bufsize=1,
             )
         except OSError as e:
-            on_line(f"!! Gagal memulai proses sinkron: {e}")
+            on_line(f"!! Gagal memulai proses: {e}")
             on_selesai(1)
             return
         for baris in proc.stdout:
@@ -141,6 +189,16 @@ def jalankan_sinkron(cfg, on_line, on_selesai):
     thread = threading.Thread(target=_kerja, daemon=True)
     thread.start()
     return thread
+
+
+def jalankan_sinkron(cfg, on_line, on_selesai):
+    argv, env = bangun_perintah(cfg)
+    return _jalankan_proses(argv, env, on_line, on_selesai)
+
+
+def jalankan_dapodik(cfg, on_line, on_selesai):
+    argv, env = bangun_perintah_dapodik(cfg)
+    return _jalankan_proses(argv, env, on_line, on_selesai)
 
 
 # ── Jendela ───────────────────────────────────────────────────
@@ -159,45 +217,60 @@ def _db_bawaan():
 class AplikasiSinkron(ctk.CTk):
     def __init__(self):
         super().__init__()
-        self.title("Sinkron ARKAS — Kelola BOS")
-        self.geometry("720x560")
-        self.minsize(640, 480)
+        self.title("Sinkron MySchool — ARKAS & Dapodik")
+        self.geometry("760x640")
+        self.minsize(680, 540)
 
         self.pengaturan = muat_pengaturan()
         self.tujuan_var = ctk.StringVar(
             value=self.pengaturan.get("tujuan", "hosting"))
         self._sedang_jalan = False
+        self._dapodik_jalan = False
 
-        self._bangun()
+        self.tabview = ctk.CTkTabview(self)
+        self.tabview.pack(fill="both", expand=True, padx=8, pady=8)
+        self.tab_arkas = self.tabview.add("ARKAS")
+        self.tab_dapodik = self.tabview.add("Dapodik")
+
+        self._bangun_arkas(self.tab_arkas)
+        self._bangun_dapodik(self.tab_dapodik)
+
         # Isi awal dari pengaturan tersimpan / bawaan.
         db = self.pengaturan.get("db_path") or _db_bawaan()
         self.db_var.set(db)
+        d = self.pengaturan.get("dapodik", {})
+        self.d_host_var.set(d.get("host", "127.0.0.1"))
+        self.d_port_var.set(d.get("port", "5774"))
+        self.d_token_var.set(d.get("token", ""))
+        self.d_npsn_var.set(d.get("npsn", ""))
+        self.d_semester_var.set(d.get("semester", ""))
+        self.d_kkm_var.set(d.get("kkm", "70"))
         self._tampil_tujuan(self.tujuan_var.get())
 
-    # -- tata letak --
-    def _bangun(self):
+    # -- tata letak tab ARKAS --
+    def _bangun_arkas(self, tab):
         pad = {"padx": 12, "pady": 4}
 
-        ctk.CTkLabel(self, text="Database ARKAS").grid(
+        ctk.CTkLabel(tab, text="Database ARKAS").grid(
             row=0, column=0, sticky="w", **pad)
         self.db_var = ctk.StringVar()
-        ctk.CTkEntry(self, textvariable=self.db_var).grid(
+        ctk.CTkEntry(tab, textvariable=self.db_var).grid(
             row=0, column=1, sticky="ew", **pad)
-        ctk.CTkButton(self, text="Pilih…", width=80,
+        ctk.CTkButton(tab, text="Pilih…", width=80,
                       command=self._pilih_db).grid(
             row=0, column=2, **pad)
 
-        ctk.CTkLabel(self, text="Kata sandi database").grid(
+        ctk.CTkLabel(tab, text="Kata sandi database").grid(
             row=1, column=0, sticky="w", **pad)
         self.sandi_var = ctk.StringVar()
-        ctk.CTkEntry(self, textvariable=self.sandi_var,
+        ctk.CTkEntry(tab, textvariable=self.sandi_var,
                      show="•").grid(row=1, column=1, sticky="ew", **pad)
-        ctk.CTkLabel(self, text="(tidak disimpan)").grid(
+        ctk.CTkLabel(tab, text="(tidak disimpan)").grid(
             row=1, column=2, sticky="w", **pad)
 
-        ctk.CTkLabel(self, text="Tujuan").grid(
+        ctk.CTkLabel(tab, text="Tujuan").grid(
             row=2, column=0, sticky="w", **pad)
-        bingkai = ctk.CTkFrame(self, fg_color="transparent")
+        bingkai = ctk.CTkFrame(tab, fg_color="transparent")
         bingkai.grid(row=2, column=1, sticky="w", **pad)
         ctk.CTkRadioButton(
             bingkai, text="Hosting", variable=self.tujuan_var,
@@ -210,40 +283,136 @@ class AplikasiSinkron(ctk.CTk):
             command=lambda: self._tampil_tujuan("lokal"),
         ).pack(side="left")
 
-        ctk.CTkLabel(self, text="URL myschool").grid(
+        ctk.CTkLabel(tab, text="URL myschool").grid(
             row=3, column=0, sticky="w", **pad)
         self.url_var = ctk.StringVar()
-        ctk.CTkEntry(self, textvariable=self.url_var).grid(
+        ctk.CTkEntry(tab, textvariable=self.url_var).grid(
             row=3, column=1, sticky="ew", **pad)
 
-        ctk.CTkLabel(self, text="Token sinkron").grid(
+        ctk.CTkLabel(tab, text="Token sinkron").grid(
             row=4, column=0, sticky="w", **pad)
         self.token_var = ctk.StringVar()
-        ctk.CTkEntry(self, textvariable=self.token_var,
+        ctk.CTkEntry(tab, textvariable=self.token_var,
                      show="•").grid(row=4, column=1, sticky="ew", **pad)
 
         self.penuh_var = ctk.BooleanVar(value=False)
         ctk.CTkCheckBox(
-            self, text="Sinkron penuh (abaikan cek delta)",
+            tab, text="Sinkron penuh (abaikan cek delta)",
             variable=self.penuh_var,
         ).grid(row=5, column=1, sticky="w", **pad)
 
         self.tombol = ctk.CTkButton(
-            self, text="Mulai Sinkron", command=self._mulai)
+            tab, text="Mulai Sinkron", command=self._mulai)
         self.tombol.grid(row=6, column=1, sticky="w", **pad)
 
         self.status_var = ctk.StringVar(value="Siap.")
-        ctk.CTkLabel(self, textvariable=self.status_var).grid(
+        ctk.CTkLabel(tab, textvariable=self.status_var).grid(
             row=7, column=0, columnspan=3, sticky="w", **pad)
 
-        self.catatan = ctk.CTkTextbox(self, state="disabled")
+        self.catatan = ctk.CTkTextbox(tab, state="disabled")
         self.catatan.grid(row=8, column=0, columnspan=3,
                           sticky="nsew", padx=12, pady=(4, 12))
 
-        self.grid_columnconfigure(1, weight=1)
-        self.grid_rowconfigure(8, weight=1)
+        tab.grid_columnconfigure(1, weight=1)
+        tab.grid_rowconfigure(8, weight=1)
 
-    # -- interaksi --
+    # -- tata letak tab Dapodik --
+    def _bangun_dapodik(self, tab):
+        pad = {"padx": 12, "pady": 4}
+
+        ctk.CTkLabel(tab, text="Tujuan MySchool").grid(
+            row=0, column=0, sticky="w", **pad)
+        self.d_tujuan_var = ctk.StringVar(value="—")
+        ctk.CTkLabel(tab, textvariable=self.d_tujuan_var).grid(
+            row=0, column=1, sticky="w", **pad)
+        ctk.CTkLabel(tab, text="(diatur di tab ARKAS)").grid(
+            row=0, column=2, sticky="w", **pad)
+
+        ctk.CTkLabel(tab, text="Host Dapodik").grid(
+            row=1, column=0, sticky="w", **pad)
+        self.d_host_var = ctk.StringVar()
+        ctk.CTkEntry(tab, textvariable=self.d_host_var).grid(
+            row=1, column=1, sticky="ew", **pad)
+
+        ctk.CTkLabel(tab, text="Port").grid(
+            row=2, column=0, sticky="w", **pad)
+        self.d_port_var = ctk.StringVar()
+        ctk.CTkEntry(tab, textvariable=self.d_port_var).grid(
+            row=2, column=1, sticky="ew", **pad)
+
+        ctk.CTkLabel(tab, text="Token Dapodik").grid(
+            row=3, column=0, sticky="w", **pad)
+        self.d_token_var = ctk.StringVar()
+        ctk.CTkEntry(tab, textvariable=self.d_token_var,
+                     show="•").grid(row=3, column=1, sticky="ew", **pad)
+        ctk.CTkLabel(tab, text="(dari menu WebService Dapodik)").grid(
+            row=3, column=2, sticky="w", **pad)
+
+        ctk.CTkLabel(tab, text="NPSN").grid(
+            row=4, column=0, sticky="w", **pad)
+        self.d_npsn_var = ctk.StringVar()
+        ctk.CTkEntry(tab, textvariable=self.d_npsn_var).grid(
+            row=4, column=1, sticky="ew", **pad)
+
+        ctk.CTkLabel(tab, text="Semester Dapodik").grid(
+            row=5, column=0, sticky="w", **pad)
+        self.d_semester_var = ctk.StringVar()
+        ctk.CTkEntry(tab, textvariable=self.d_semester_var).grid(
+            row=5, column=1, sticky="ew", **pad)
+        ctk.CTkLabel(tab, text="(mis. 20261)").grid(
+            row=5, column=2, sticky="w", **pad)
+
+        ctk.CTkLabel(tab, text="KKM Kognitif").grid(
+            row=6, column=0, sticky="w", **pad)
+        self.d_kkm_var = ctk.StringVar()
+        ctk.CTkEntry(tab, textvariable=self.d_kkm_var).grid(
+            row=6, column=1, sticky="ew", **pad)
+        ctk.CTkLabel(tab, text="(untuk Kirim Nilai)").grid(
+            row=6, column=2, sticky="w", **pad)
+
+        ctk.CTkLabel(tab, text="Saringan rombel").grid(
+            row=7, column=0, sticky="w", **pad)
+        self.d_rombel_var = ctk.StringVar()
+        ctk.CTkEntry(tab, textvariable=self.d_rombel_var).grid(
+            row=7, column=1, sticky="ew", **pad)
+        ctk.CTkLabel(tab, text="(khusus Kirim Nilai; kosong = semua)").grid(
+            row=7, column=2, sticky="w", **pad)
+
+        self.d_kering_var = ctk.BooleanVar(value=False)
+        ctk.CTkCheckBox(
+            tab, text="Simulasi / kering (Sinkron & Kirim Nilai tidak "
+                      "mengirim apa pun)",
+            variable=self.d_kering_var,
+        ).grid(row=8, column=1, sticky="w", **pad)
+
+        bingkai = ctk.CTkFrame(tab, fg_color="transparent")
+        bingkai.grid(row=9, column=0, columnspan=3, sticky="w",
+                     padx=12, pady=(8, 4))
+        self.tombol_dapodik = []
+        for teks, perintah in (
+                ("Tes Koneksi", "tes"),
+                ("Tarik Data", "tarik"),
+                ("Sinkron", "sinkron"),
+                ("Kirim Nilai", "kirim-nilai"),
+                ("Cek Nilai", "cek-nilai")):
+            b = ctk.CTkButton(
+                bingkai, text=teks, width=110,
+                command=lambda p=perintah: self._mulai_dapodik(p))
+            b.pack(side="left", padx=(0, 8))
+            self.tombol_dapodik.append(b)
+
+        self.d_status_var = ctk.StringVar(value="Siap.")
+        ctk.CTkLabel(tab, textvariable=self.d_status_var).grid(
+            row=10, column=0, columnspan=3, sticky="w", **pad)
+
+        self.d_catatan = ctk.CTkTextbox(tab, state="disabled")
+        self.d_catatan.grid(row=11, column=0, columnspan=3,
+                            sticky="nsew", padx=12, pady=(4, 12))
+
+        tab.grid_columnconfigure(1, weight=1)
+        tab.grid_rowconfigure(11, weight=1)
+
+    # -- interaksi bersama --
     def _pilih_db(self):
         from tkinter import filedialog
         terpilih = filedialog.askopenfilename(
@@ -257,6 +426,7 @@ class AplikasiSinkron(ctk.CTk):
         cfg = self.pengaturan["tujuan_cfg"][nama]
         self.url_var.set(cfg["url"])
         self.token_var.set(cfg["token"])
+        self.d_tujuan_var.set(f"{nama.capitalize()} — {cfg['url']}")
 
     def _simpan_isian(self):
         """Salin isian sekarang ke struktur pengaturan (per tujuan
@@ -268,14 +438,30 @@ class AplikasiSinkron(ctk.CTk):
         }
         self.pengaturan["db_path"] = self.db_var.get().strip()
         self.pengaturan["tujuan"] = nama
+        self.pengaturan["dapodik"] = {
+            "host": self.d_host_var.get().strip() or "127.0.0.1",
+            "port": self.d_port_var.get().strip() or "5774",
+            "token": self.d_token_var.get().strip(),
+            "npsn": self.d_npsn_var.get().strip(),
+            "semester": self.d_semester_var.get().strip(),
+            "kkm": self.d_kkm_var.get().strip() or "70",
+        }
         simpan_pengaturan(self.pengaturan)
 
-    def _tulis(self, teks):
-        self.catatan.configure(state="normal")
-        self.catatan.insert("end", teks + "\n")
-        self.catatan.see("end")
-        self.catatan.configure(state="disabled")
+    @staticmethod
+    def _tulis_ke(kotak, teks):
+        kotak.configure(state="normal")
+        kotak.insert("end", teks + "\n")
+        kotak.see("end")
+        kotak.configure(state="disabled")
 
+    def _tulis(self, teks):
+        self._tulis_ke(self.catatan, teks)
+
+    def _tulis_d(self, teks):
+        self._tulis_ke(self.d_catatan, teks)
+
+    # -- interaksi tab ARKAS --
     def _mulai(self):
         if self._sedang_jalan:
             return
@@ -332,6 +518,74 @@ class AplikasiSinkron(ctk.CTk):
             self.status_var.set("Sinkron selesai.")
         else:
             self.status_var.set(
+                "Selesai dengan kegagalan — lihat catatan terakhir.")
+
+    # -- interaksi tab Dapodik --
+    def _mulai_dapodik(self, perintah):
+        if self._dapodik_jalan:
+            return
+        token_dapodik = self.d_token_var.get().strip()
+        npsn = self.d_npsn_var.get().strip()
+        semester = self.d_semester_var.get().strip()
+        url = self.url_var.get().strip()
+        token_myschool = self.token_var.get().strip()
+        if not token_dapodik:
+            self._tulis_d("!! Token Dapodik masih kosong — dibatalkan. "
+                          "Token ada di aplikasi Dapodik, menu "
+                          "Pengaturan → WebService.")
+            return
+        if not npsn:
+            self._tulis_d("!! NPSN masih kosong — dibatalkan.")
+            return
+        if perintah != "tes" and not semester:
+            self._tulis_d("!! Semester Dapodik masih kosong "
+                          "(mis. 20261) — dibatalkan.")
+            return
+        if perintah in ("sinkron", "kirim-nilai"):
+            if not url or not token_myschool:
+                self._tulis_d("!! URL / token MySchool belum diisi — "
+                              "atur di tab ARKAS (Tujuan), lalu kembali "
+                              "ke tab ini.")
+                return
+            if tampak_seperti_hash(token_myschool):
+                self._tulis_d("!! Token MySchool tampak seperti HASH "
+                              "database, bukan token asli dari "
+                              "`php artisan bos:token` — dibatalkan.")
+                return
+
+        self._simpan_isian()
+        cfg = {
+            "perintah": perintah,
+            "host": self.d_host_var.get().strip(),
+            "port": self.d_port_var.get().strip(),
+            "token_dapodik": token_dapodik,
+            "npsn": npsn,
+            "semester": semester,
+            "kkm": self.d_kkm_var.get().strip(),
+            "url": url,
+            "token_myschool": token_myschool,
+            "kering": bool(self.d_kering_var.get()),
+            "rombel": self.d_rombel_var.get().strip(),
+        }
+        self._dapodik_jalan = True
+        for b in self.tombol_dapodik:
+            b.configure(state="disabled")
+        self.d_status_var.set(f"Menjalankan {perintah}…")
+        self._tulis_d(f"— Memulai {perintah} —")
+        jalankan_dapodik(
+            cfg,
+            on_line=lambda baris: self.after(0, self._tulis_d, baris),
+            on_selesai=lambda kode: self.after(0, self._selesai_d, kode),
+        )
+
+    def _selesai_d(self, kode):
+        self._dapodik_jalan = False
+        for b in self.tombol_dapodik:
+            b.configure(state="normal")
+        if kode == 0:
+            self.d_status_var.set("Selesai.")
+        else:
+            self.d_status_var.set(
                 "Selesai dengan kegagalan — lihat catatan terakhir.")
 
 

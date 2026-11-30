@@ -1,18 +1,26 @@
-# Aplikasi Sinkron ARKAS — Kelola BOS
+# Aplikasi Sinkron MySchool — ARKAS & Dapodik
 
-Aplikasi kecil untuk menyinkronkan data ARKAS (kertas kerja, BKU,
-referensi) ke fitur **Kelola BOS** di myschool. Tersedia dua cara
-menjalankan: lewat jendela (UI) atau baris perintah (CLI). Keduanya
-memakai mesin yang sama, `sinkron.py`.
+Aplikasi kecil berisi dua agen sinkron untuk myschool:
+
+- **ARKAS → Kelola BOS**: menyinkronkan data ARKAS (kertas kerja,
+  BKU, referensi) ke fitur **Kelola BOS** di myschool.
+- **Dapodik ↔ MySchool**: menarik data pokok Dapodik (sekolah, GTK,
+  siswa, rombel, pembelajaran) lewat WebService Dapodik ke myschool,
+  dan mengirim nilai rapor FINAL dari MySchool kembali ke Dapodik.
+
+Tersedia dua cara menjalankan: lewat jendela (UI, dua tab) atau
+baris perintah (CLI). Keduanya memakai mesin yang sama.
 
 ## Isi folder
 
 | Berkas | Isi |
 | --- | --- |
-| `sinkron.py` | Mesin sinkron (agen v4.2): membaca database ARKAS secara read-only dan mengirimkannya ke API myschool, per batch, dengan cek delta (tabel yang tidak berubah dilewati). |
-| `sinkron_ui.py` | Jendela UI (CustomTkinter) untuk menjalankan mesin tanpa baris perintah. |
+| `sinkron.py` | Mesin sinkron ARKAS (agen v4.2): membaca database ARKAS secara read-only dan mengirimkannya ke API myschool, per batch, dengan cek delta (tabel yang tidak berubah dilewati). |
+| `sinkron_dapodik.py` | Mesin sinkron Dapodik (hanya pustaka standar Python): perintah `tes`, `tarik`, `sinkron`, `kirim-nilai`, `cek-nilai` lewat WebService Dapodik (port 5774). |
+| `sinkron_ui.py` | Jendela UI (CustomTkinter) dua tab — ARKAS dan Dapodik — untuk menjalankan kedua mesin tanpa baris perintah. |
+| `.env.contoh` | Contoh berkas `.env` untuk konfigurasi agen Dapodik saat dijalankan lewat CLI (salin menjadi `.env`). |
 | `requirements.txt` | Daftar paket Python yang dibutuhkan. |
-| `settings.json` | Dibuat otomatis oleh UI saat sinkron pertama dijalankan: path database + URL & token per tujuan. **Berisi token — jangan dibagikan, jangan di-commit** (sudah masuk `.gitignore`). |
+| `settings.json` | Dibuat otomatis oleh UI saat pertama dijalankan: path database + URL & token per tujuan + isian tab Dapodik. **Berisi token — jangan dibagikan, jangan di-commit** (sudah masuk `.gitignore`). |
 
 ## Syarat
 
@@ -49,6 +57,27 @@ Token sinkron dibuat di sisi myschool (perintah `php artisan
 bos:token <id-sekolah>` di lokal, atau lewat SQL phpMyAdmin untuk
 hosting — lihat panduan sinkron hosting Kelola BOS).
 
+### Tab Dapodik
+
+Tujuan MySchool (URL + token) memakai isian tab ARKAS — atur di
+sana, tab Dapodik tinggal memakai. Isian khusus tab ini: host &
+port WebService Dapodik (bawaan `127.0.0.1:5774`), token Dapodik
+(dari aplikasi Dapodik, menu Pengaturan → WebService), NPSN,
+semester Dapodik (mis. `20261`), dan KKM Kognitif untuk kirim
+nilai. Tombol-tombolnya:
+
+1. **Tes Koneksi** — memastikan WebService Dapodik menjawab.
+2. **Tarik Data** — mengunduh data Dapodik sebagai berkas JSON di
+   folder `data/` (tanpa mengubah apa pun).
+3. **Sinkron** — menerapkan data tarikan ke MySchool (catatan:
+   centang **Simulasi / kering** membuatnya sama seperti Tarik).
+4. **Kirim Nilai** — mengirim nilai rapor FINAL dari MySchool ke
+   Dapodik (matev lalu nilai per siswa). **Saringan rombel**
+   membatasi ke satu rombel; kosongkan untuk semua rombel.
+   Centang **Simulasi / kering** untuk hanya melihat paketnya.
+5. **Cek Nilai** — membaca balik matev rapor semester ini dari
+   Dapodik, lengkap dengan nama rombel & pembelajarannya.
+
 ## Menjalankan lewat CLI
 
 ```
@@ -60,6 +89,18 @@ py -3.11 sinkron.py --db C:\Users\SDN01_TTR\AppData\Roaming\Arkas\arkas.db --url
 Pilihan lain: `--penuh` (abaikan cek delta), `--tabel kas-umum,rapbs`
 (batasi tabel). Variabel `ARKAS_DB`, `BOS_API_URL` juga bisa dipakai
 sebagai bawaan `--db` / `--url`.
+
+Agen Dapodik lewat CLI (konfigurasi di berkas `.env` — lihat
+`.env.contoh`; variabel lingkungan menimpa `.env`):
+
+```
+py -3.11 sinkron_dapodik.py tes
+py -3.11 sinkron_dapodik.py tarik
+py -3.11 sinkron_dapodik.py sinkron
+py -3.11 sinkron_dapodik.py kirim-nilai
+py -3.11 sinkron_dapodik.py kirim-nilai --rombel "Kelas 1a"
+py -3.11 sinkron_dapodik.py cek-nilai
+```
 
 ## Alur perbaikan (repo)
 

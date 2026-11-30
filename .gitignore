@@ -1,5 +1,7 @@
 # Pengaturan lokal berisi TOKEN sinkron — jangan dibagikan, jangan di-commit.
 settings.json
+# Konfigurasi agen Dapodik berisi TOKEN WebService — jangan di-commit.
+.env
 __pycache__/
 *.db
 *.log
