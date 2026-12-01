@@ -11,10 +11,12 @@ Satu jendela tiga tab untuk menjalankan agen tanpa baris perintah:
   profil tujuan (Lokal & Hosting), koneksi WebService Dapodik
   (host, port, token, NPSN, semester, KKM), dan database ARKAS.
 - Di tab Dapodik ada tab hasil: Log, PTK, Rombel, Siswa, Pengampu,
-  Lainnya. Sesudah sinkron, entitas yang tak cocok tampil per tab
-  dengan dropdown pasangan MySchool-nya — operator memilih lalu
-  menekan Terapkan Pilihan (perintah agen 'pasangkan'), kemudian
-  sinkron ulang agar turunannya ikut teradopsi.
+  Lainnya. Sesudah sinkron, entitas yang belum ada / tak cocok
+  tampil per tab dengan dropdown keputusan — operator memilih
+  Buat baru dari data Dapodik, memasangkan ke record MySchool
+  yang ada, atau melewatinya — lalu menekan Terapkan Pilihan
+  (perintah agen 'pasangkan'), kemudian sinkron ulang agar
+  turunannya ikut teradopsi.
 
 Yang disimpan (settings.json di folder ini): path database, tujuan
 terakhir, URL + token per tujuan, dan isian tab Dapodik (host, port,
@@ -200,17 +202,30 @@ def muat_rekap(path):
     return data if isinstance(data, dict) else None
 
 
-def pasangan_dari_pilihan(daftar):
-    """Saring pilihan operator menjadi daftar pasangan siap kirim.
+LEWATI = "— Lewati —"
+BUAT_BARU = "＋ Buat baru dari data Dapodik"
 
-    daftar: list dict {jenis, dapodik_id, target_id} — target_id
-    None berarti 'Lewati' dan dibuang dari hasil.
+
+def pasangan_dari_pilihan(daftar):
+    """Saring pilihan operator menjadi daftar keputusan siap kirim.
+
+    daftar: list dict {jenis, dapodik_id, aksi, target_id, data}.
+    aksi 'pasang' memakai target_id; aksi 'baru' memakai data
+    (bahan pembuatan dari rincian sinkron). Pilihan tanpa keduanya
+    berarti 'Lewati' dan dibuang dari hasil.
     """
-    return [
-        {"jenis": d["jenis"], "dapodik_id": d["dapodik_id"],
-         "target_id": d["target_id"]}
-        for d in daftar if d.get("target_id")
-    ]
+    hasil = []
+    for d in daftar:
+        if d.get("aksi") == "baru" and d.get("data"):
+            hasil.append({"jenis": d["jenis"],
+                          "dapodik_id": d["dapodik_id"],
+                          "aksi": "baru", "data": d["data"]})
+        elif d.get("target_id"):
+            hasil.append({"jenis": d["jenis"],
+                          "dapodik_id": d["dapodik_id"],
+                          "aksi": "pasang",
+                          "target_id": d["target_id"]})
+    return hasil
 
 
 # ── Enkripsi DPAPI (Windows) ──────────────────────────────────
@@ -889,7 +904,8 @@ class AplikasiSinkron(ctk.CTk):
         ringkas = {
             "ptk": f"PTK — diadopsi {rekap.get('ptk_diadopsi', 0)}, "
                    f"tak cocok {rekap.get('ptk_tak_cocok', 0)}",
-            "siswa": f"Siswa — baru {rekap.get('siswa_baru', 0)}, "
+            "siswa": f"Siswa — menunggu keputusan "
+                     f"{rekap.get('siswa_menunggu', 0)}, "
                      f"diadopsi {rekap.get('siswa_diadopsi', 0)}, "
                      f"diperbarui {rekap.get('siswa_diperbarui', 0)}, "
                      f"tetap {rekap.get('siswa_tetap', 0)}",
@@ -909,7 +925,8 @@ class AplikasiSinkron(ctk.CTk):
         daftar_rombel = rinci.get("rombel") or []
         ctk.CTkLabel(
             bingkai,
-            text=f"Rombel — baru {rekap.get('rombel_baru', 0)}, "
+            text=f"Rombel — menunggu keputusan "
+                 f"{rekap.get('rombel_menunggu', 0)}, "
                  f"diadopsi {rekap.get('rombel_diadopsi', 0)}, "
                  f"total {len(daftar_rombel)}",
             font=ctk.CTkFont(weight="bold")).pack(anchor="w", padx=8, pady=(8, 4))
@@ -957,7 +974,8 @@ class AplikasiSinkron(ctk.CTk):
                                "feat/erapor-fase1 atau paket hosting "
                                "terbaru — lalu sinkron ulang.")
             else:
-                teks_kosong = "Tidak ada yang tak cocok — semua beres."
+                teks_kosong = ("Tidak ada yang menunggu keputusan "
+                               "— semua beres.")
             ctk.CTkLabel(bingkai, text=teks_kosong, wraplength=640).pack(
                 anchor="w", padx=8, pady=4)
             return
@@ -972,13 +990,20 @@ class AplikasiSinkron(ctk.CTk):
             self._baris_pasangan(bingkai, jenis, entri)
 
     def _baris_pasangan(self, bingkai, jenis, entri):
-        """Satu baris penyelesaian: dropdown kandidat MySchool
-        (atau keterangan bila tak ada kandidat yang bisa dipilih)."""
+        """Satu baris keputusan: dropdown berisi 'Lewati', pilihan
+        'Buat baru dari data Dapodik' (bila rincian membawa bahan
+        pembuatannya dan jenisnya layak dibuat), dan kandidat
+        pasangan MySchool."""
         kandidat = entri.get("kandidat") or []
-        if not kandidat:
+        bisa_buat = bool(entri.get("data")) and (
+            jenis in ("ptk", "rombel")
+            or (jenis == "siswa" and entri.get("status") == "baru"))
+        if not kandidat and not bisa_buat:
             return
         peta = {}
-        nilai_menu = ["— Lewati —"]
+        nilai_menu = [LEWATI]
+        if bisa_buat:
+            nilai_menu.append(BUAT_BARU)
         for k in kandidat:
             label = str(k.get("label", "?"))
             # Label kembar dalam satu baris: bedakan dengan id-nya.
@@ -986,12 +1011,14 @@ class AplikasiSinkron(ctk.CTk):
                 label = f"{label} [#{k.get('id')}]"
             peta[label] = k.get("id")
             nilai_menu.append(label)
-        var = ctk.StringVar(value="— Lewati —")
+        var = ctk.StringVar(value=LEWATI)
         menu = ctk.CTkOptionMenu(bingkai, variable=var, values=nilai_menu,
                                  width=460)
         menu.pack(anchor="w", padx=8, pady=(1, 4))
         self._pilihan.setdefault(jenis, []).append(
-            {"dapodik_id": entri.get("dapodik_id"), "var": var, "peta": peta})
+            {"dapodik_id": entri.get("dapodik_id"), "var": var,
+             "peta": peta,
+             "data": entri.get("data") if bisa_buat else None})
 
     def _terapkan_pasangan(self):
         if self._dapodik_jalan:
@@ -999,15 +1026,24 @@ class AplikasiSinkron(ctk.CTk):
         daftar = []
         for jenis, baris_list in self._pilihan.items():
             for baris in baris_list:
-                target = baris["peta"].get(baris["var"].get())
-                daftar.append({"jenis": jenis,
-                               "dapodik_id": baris["dapodik_id"],
-                               "target_id": target})
+                teks_pilihan = baris["var"].get()
+                if teks_pilihan == BUAT_BARU and baris.get("data"):
+                    daftar.append({"jenis": jenis,
+                                   "dapodik_id": baris["dapodik_id"],
+                                   "aksi": "baru",
+                                   "data": baris["data"],
+                                   "target_id": None})
+                else:
+                    daftar.append({"jenis": jenis,
+                                   "dapodik_id": baris["dapodik_id"],
+                                   "aksi": "pasang",
+                                   "target_id": baris["peta"].get(
+                                       teks_pilihan)})
         pasangan = pasangan_dari_pilihan(daftar)
         if not pasangan:
-            self._tulis_d("Tidak ada pasangan yang dipilih — semua "
-                          "masih 'Lewati'. Pilih dulu di tab PTK / "
-                          "Siswa / Rombel / Pengampu.")
+            self._tulis_d("Tidak ada yang dipilih untuk diterapkan "
+                          "— semua masih 'Lewati'. Pilih dulu di tab "
+                          "PTK / Siswa / Rombel / Pengampu.")
             self.tab_hasil.set("Log")
             return
         path = _path_data("pasangan.json")

@@ -364,10 +364,10 @@ def perintah_sinkron(konfigurasi, kering, pratinjau=False):
 def perintah_pasangkan(konfigurasi):
     """Terapkan pasangan manual yang dipilih operator di UI.
 
-    UI menulis {"pasangan": [{jenis, dapodik_id, target_id}, ...]}
-    ke berkas yang jalurnya diberikan lewat env PASANGAN_JSON,
-    lalu memanggil perintah ini. Hasil per pasangan dicetak agar
-    tampil di Log UI.
+    UI menulis {"pasangan": [{jenis, dapodik_id, aksi, target_id
+    | data}, ...]} ke berkas yang jalurnya diberikan lewat env
+    PASANGAN_JSON, lalu memanggil perintah ini. Hasil per item
+    dicetak agar tampil di Log UI.
     """
     path = os.environ.get("PASANGAN_JSON", "")
     if not path or not os.path.isfile(path):
@@ -389,8 +389,10 @@ def perintah_pasangkan(konfigurasi):
         sys.exit(1)
     for baris in hasil.get("hasil") or []:
         tanda = "OK " if baris.get("status") == "ok" else "!! "
-        print(f"  {tanda}[{baris.get('jenis')}] -> target "
-              f"{baris.get('target_id')}: {baris.get('pesan')}")
+        tujuan = baris.get("target_id")
+        label_tujuan = (f"target {tujuan}" if tujuan else "buat baru")
+        print(f"  {tanda}[{baris.get('jenis')}] -> {label_tujuan}: "
+              f"{baris.get('pesan')}")
     print("Penerapan selesai. Jalankan Sinkron sekali lagi agar "
           "turunannya (pengampu, wali kelas) ikut teradopsi.")
 
