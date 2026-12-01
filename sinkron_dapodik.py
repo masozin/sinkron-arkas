@@ -345,6 +345,54 @@ def perintah_sinkron(konfigurasi, kering, pratinjau=False):
                 print(f"  catatan: {catatan}")
         else:
             print(f"  {kunci}: {nilai}")
+    # Simpan balasan utuh (rekap + rinci) untuk panel penyelesaian
+    # di UI; baris REKAP_JSON memberi tahu UI lokasi berkasnya.
+    folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+    os.makedirs(folder, exist_ok=True)
+    path_rekap = os.path.join(folder, "rekap-terakhir.json")
+    with open(path_rekap, "w", encoding="utf-8") as f:
+        json.dump(hasil, f, ensure_ascii=False, indent=1)
+    print(f"REKAP_JSON: {path_rekap}")
+    rinci = hasil.get("rinci") or {}
+    perlu = sum(len(v) for k, v in rinci.items()
+                if k in ("ptk", "siswa", "pengampu"))
+    if perlu:
+        print(f"  rinci: {perlu} entitas perlu penyelesaian manual "
+              f"— buka tab PTK/Siswa/Pengampu di jendela.")
+
+
+def perintah_pasangkan(konfigurasi):
+    """Terapkan pasangan manual yang dipilih operator di UI.
+
+    UI menulis {"pasangan": [{jenis, dapodik_id, target_id}, ...]}
+    ke berkas yang jalurnya diberikan lewat env PASANGAN_JSON,
+    lalu memanggil perintah ini. Hasil per pasangan dicetak agar
+    tampil di Log UI.
+    """
+    path = os.environ.get("PASANGAN_JSON", "")
+    if not path or not os.path.isfile(path):
+        print("!! Berkas pasangan tidak ditemukan (PASANGAN_JSON).")
+        sys.exit(1)
+    with open(path, "r", encoding="utf-8") as f:
+        kiriman = json.load(f)
+    pasangan = kiriman.get("pasangan") or []
+    if not pasangan:
+        print("Tidak ada pasangan yang dipilih.")
+        return
+    url = wajib(konfigurasi, "MYSCHOOL_URL").rstrip("/")
+    token = wajib(konfigurasi, "MYSCHOOL_TOKEN")
+    print(f"Menerapkan {len(pasangan)} pasangan manual ke MySchool...")
+    hasil = http_json(url + "/api/dapodik/sinkron/pasangkan",
+                      token=token, data={"pasangan": pasangan}, timeout=300)
+    if not hasil.get("ok"):
+        print("MySchool menolak pasangan:", hasil)
+        sys.exit(1)
+    for baris in hasil.get("hasil") or []:
+        tanda = "OK " if baris.get("status") == "ok" else "!! "
+        print(f"  {tanda}[{baris.get('jenis')}] -> target "
+              f"{baris.get('target_id')}: {baris.get('pesan')}")
+    print("Penerapan selesai. Jalankan Sinkron sekali lagi agar "
+          "turunannya (pengampu, wali kelas) ikut teradopsi.")
 
 
 def perintah_cek_nilai(konfigurasi):
@@ -561,6 +609,8 @@ def main():
         elif perintah == "sinkron":
             perintah_sinkron(konfigurasi, kering="--kering" in args,
                              pratinjau="--pratinjau" in args)
+        elif perintah == "pasangkan":
+            perintah_pasangkan(konfigurasi)
         elif perintah == "cek-nilai":
             perintah_cek_nilai(konfigurasi)
         elif perintah == "kirim-nilai":
