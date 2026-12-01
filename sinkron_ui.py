@@ -824,6 +824,7 @@ class AplikasiSinkron(ctk.CTk):
 
     def _kirim_dapodik(self, cfg, perintah):
         self._simpan_isian()
+        self._perintah_d_terakhir = perintah
         self._dapodik_jalan = True
         for b in self.tombol_dapodik:
             b.configure(state="disabled")
@@ -885,6 +886,19 @@ class AplikasiSinkron(ctk.CTk):
         else:
             self.d_status_var.set(
                 "Selesai dengan kegagalan — lihat catatan terakhir.")
+        # Sesudah Terapkan Pilihan berhasil, daftar di tab adalah
+        # data SEBELUM penerapan — jangan tampilkan lagi. Jalankan
+        # sinkron ulang otomatis (mode nyata, bukan pratinjau) agar
+        # daftar tersegar dan turunannya (anggota, pengampu, wali)
+        # ikut teradopsi.
+        if (getattr(self, "_perintah_d_terakhir", "") == "pasangkan"
+                and kode == 0):
+            self._tulis_d("Pilihan diterapkan — daftar disegarkan "
+                          "dengan sinkron ulang otomatis.")
+            cfg = self._cfg_dapodik("sinkron")
+            cfg["kering"] = False
+            self._kirim_dapodik(cfg, "sinkron")
+            return
         if self._path_rekap:
             hasil = muat_rekap(self._path_rekap)
             if hasil:
