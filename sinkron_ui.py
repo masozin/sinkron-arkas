@@ -880,6 +880,10 @@ class AplikasiSinkron(ctk.CTk):
         """Isi tab PTK/Rombel/Siswa/Pengampu/Lainnya dari balasan
         sinkron terakhir (rekap + rinci)."""
         rekap = hasil.get("rekap") or {}
+        # Balasan tanpa kunci 'rinci' = MySchool tujuan masih versi
+        # lama (belum ada panel penyelesaian) — tab harus mengakuinya,
+        # bukan mengklaim semua beres.
+        self._versi_lama = "rinci" not in hasil
         rinci = hasil.get("rinci") or {}
         self._pilihan = {}
         ringkas = {
@@ -911,8 +915,12 @@ class AplikasiSinkron(ctk.CTk):
             font=ctk.CTkFont(weight="bold")).pack(anchor="w", padx=8, pady=(8, 4))
         self._pilihan["rombel"] = []
         if not daftar_rombel:
-            ctk.CTkLabel(bingkai, text="Tidak ada rombel pada hasil "
-                                       "sinkron terakhir.").pack(
+            teks_kosong = ("Rincian rombel belum tersedia: MySchool "
+                           "tujuan masih versi lama. Perbarui MySchool "
+                           "lalu sinkron ulang."
+                           if self._versi_lama else
+                           "Tidak ada rombel pada hasil sinkron terakhir.")
+            ctk.CTkLabel(bingkai, text=teks_kosong, wraplength=640).pack(
                 anchor="w", padx=8, pady=4)
         for entri in daftar_rombel:
             teks = f"• {entri.get('label', '?')} — {entri.get('status', '')}"
@@ -940,9 +948,17 @@ class AplikasiSinkron(ctk.CTk):
             anchor="w", padx=8, pady=(8, 4))
         self._pilihan[jenis] = []
         if not daftar:
-            ctk.CTkLabel(
-                bingkai,
-                text="Tidak ada yang tak cocok — semua beres.").pack(
+            if self._versi_lama:
+                teks_kosong = ("Rincian belum tersedia: MySchool tujuan "
+                               "masih versi lama (rekap menyebut ada "
+                               "yang tak cocok, tetapi rincian + "
+                               "kandidatnya belum dikirim). Perbarui "
+                               "MySchool — git pull di branch "
+                               "feat/erapor-fase1 atau paket hosting "
+                               "terbaru — lalu sinkron ulang.")
+            else:
+                teks_kosong = "Tidak ada yang tak cocok — semua beres."
+            ctk.CTkLabel(bingkai, text=teks_kosong, wraplength=640).pack(
                 anchor="w", padx=8, pady=4)
             return
         for entri in daftar:
