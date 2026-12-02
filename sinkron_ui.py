@@ -11,12 +11,14 @@ Satu jendela tiga tab untuk menjalankan agen tanpa baris perintah:
   profil tujuan (Lokal & Hosting), koneksi WebService Dapodik
   (host, port, token, NPSN, semester, KKM), dan database ARKAS.
 - Di tab Dapodik ada tab hasil: Log, PTK, Rombel, Siswa, Pengampu,
-  Lainnya. Sesudah sinkron, entitas yang belum ada / tak cocok
-  tampil per tab dengan dropdown keputusan — operator memilih
-  Buat baru dari data Dapodik, memasangkan ke record MySchool
-  yang ada, atau melewatinya — lalu menekan Terapkan Pilihan
-  (perintah agen 'pasangkan'), kemudian sinkron ulang agar
-  turunannya ikut teradopsi.
+  Hanya di MySchool, Lainnya. Sesudah sinkron, entitas yang belum
+  ada / tak cocok tampil per tab dengan dropdown keputusan —
+  operator memilih Buat baru dari data Dapodik, memasangkan ke
+  record MySchool yang ada, atau melewatinya — lalu menekan
+  Terapkan Pilihan (perintah agen 'pasangkan'), kemudian sinkron
+  ulang agar turunannya ikut teradopsi. Tab Hanya di MySchool
+  adalah daftar informasi arah sebaliknya: record MySchool yang
+  tidak ada di data Dapodik (tanpa tindakan apa pun).
 
 Yang disimpan (settings.json di folder ini): path database, tujuan
 terakhir, URL + token per tujuan, dan isian tab Dapodik (host, port,
@@ -573,6 +575,14 @@ class AplikasiSinkron(ctk.CTk):
                 gulir, text="Belum ada hasil sinkron. Jalankan Sinkron "
                             "untuk mengisi tab ini.").pack(
                 anchor="w", padx=8, pady=8)
+        bingkai_seb = self.tab_hasil.add("Hanya di MySchool")
+        gulir_seb = ctk.CTkScrollableFrame(bingkai_seb)
+        gulir_seb.pack(fill="both", expand=True)
+        self.bingkai_sebaliknya = gulir_seb
+        ctk.CTkLabel(
+            gulir_seb, text="Belum ada hasil sinkron. Jalankan Sinkron "
+                            "untuk mengisi tab ini.").pack(
+            anchor="w", padx=8, pady=8)
         tab_lain = self.tab_hasil.add("Lainnya")
         self.lain_catatan = ctk.CTkTextbox(tab_lain, state="disabled")
         self.lain_catatan.pack(fill="both", expand=True)
@@ -960,6 +970,8 @@ class AplikasiSinkron(ctk.CTk):
                 ctk.CTkLabel(bingkai, text="   " + entri["info"],
                              wraplength=640).pack(anchor="w", padx=8, pady=1)
             self._baris_pasangan(bingkai, "rombel", entri)
+        # Hanya di MySchool: daftar sebaliknya (informasi saja).
+        self._isi_tab_sebaliknya(hasil.get("sebaliknya"))
         # Lainnya: catatan rekap.
         self.lain_catatan.configure(state="normal")
         self.lain_catatan.delete("1.0", "end")
@@ -1002,6 +1014,62 @@ class AplikasiSinkron(ctk.CTk):
                 ctk.CTkLabel(bingkai, text=entri["info"],
                              wraplength=640).pack(anchor="w", padx=8, pady=1)
             self._baris_pasangan(bingkai, jenis, entri)
+
+    def _isi_tab_sebaliknya(self, sebaliknya):
+        """Tab 'Hanya di MySchool': record MySchool yang tidak ada
+        di data Dapodik — daftar informasi saja, tanpa tindakan."""
+        bingkai = self.bingkai_sebaliknya
+        for anak in bingkai.winfo_children():
+            anak.destroy()
+        if sebaliknya is None:
+            ctk.CTkLabel(
+                bingkai,
+                text="Daftar ini belum tersedia: MySchool tujuan "
+                     "masih versi lama. Perbarui MySchool lalu "
+                     "sinkron ulang.",
+                wraplength=640).pack(anchor="w", padx=8, pady=8)
+            return
+        total = sum(len(sebaliknya.get(j) or [])
+                    for j in ("ptk", "siswa", "rombel"))
+        ctk.CTkLabel(
+            bingkai,
+            text=f"Hanya di MySchool — {total} record tidak ada "
+                 f"di data Dapodik. Daftar informasi saja; sinkron "
+                 f"tidak mengubah atau menghapusnya.",
+            font=ctk.CTkFont(weight="bold"), wraplength=640).pack(
+            anchor="w", padx=8, pady=(8, 4))
+        if not total:
+            ctk.CTkLabel(
+                bingkai,
+                text="Tidak ada — semua record MySchool ada "
+                     "padanannya di Dapodik.").pack(
+                anchor="w", padx=8, pady=4)
+            return
+        arti_status = {
+            "hilang": "sudah terhubung, tapi tidak ada lagi di "
+                      "data Dapodik",
+            "belum": "belum terhubung ke Dapodik",
+        }
+        for jenis, judul in (("ptk", "PTK"), ("siswa", "Siswa"),
+                             ("rombel", "Rombel")):
+            daftar = sebaliknya.get(jenis) or []
+            if not daftar:
+                continue
+            ctk.CTkLabel(
+                bingkai, text=f"{judul} ({len(daftar)})",
+                font=ctk.CTkFont(weight="bold")).pack(
+                anchor="w", padx=8, pady=(10, 2))
+            for entri in daftar:
+                status = arti_status.get(entri.get("status"),
+                                         entri.get("status", ""))
+                ctk.CTkLabel(
+                    bingkai,
+                    text=f"• {entri.get('label', '?')} — {status}",
+                ).pack(anchor="w", padx=8, pady=1)
+                if entri.get("info"):
+                    ctk.CTkLabel(
+                        bingkai, text="   " + entri["info"],
+                        wraplength=640).pack(anchor="w", padx=8, pady=1)
 
     def _baris_pasangan(self, bingkai, jenis, entri):
         """Satu baris keputusan: dropdown berisi 'Lewati', pilihan
